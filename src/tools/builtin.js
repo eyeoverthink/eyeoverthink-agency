@@ -220,6 +220,7 @@ export function parseDuckDuckGo(html, max = 8) {
 }
 
 // ---------- sandboxed code execution ----------
+// node:vm is allowed: it adds no I/O, and the Phase 21/22 program harnesses use it to run code in a context with zero host functions.
 // Strict pure-compute allowlist with bound exotic primordials (immune to Function.prototype.call/apply, Set.prototype, String.prototype tampering, and legacy _http_client/_tls_wrap builtins).
 const SANDBOX_LOCKDOWN = `;(function __svaSandboxLockdown(){
   const _Object = Object;
@@ -236,7 +237,7 @@ const SANDBOX_LOCKDOWN = `;(function __svaSandboxLockdown(){
   const _create = _Object.create;
 
   const ALLOWED = _create(null);
-  const allowNames = ['assert','buffer','crypto','events','path','querystring','stream','string_decoder','timers','url','util','zlib'];
+  const allowNames = ['assert','buffer','crypto','events','path','querystring','stream','string_decoder','timers','url','util','vm','zlib'];
   for (let i = 0; i < allowNames.length; i++) ALLOWED[allowNames[i]] = true;
   _freeze(ALLOWED);
 
