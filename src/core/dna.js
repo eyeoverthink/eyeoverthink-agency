@@ -225,7 +225,7 @@ export function openPlasmid(plasmid, verify) {
   if (!plasmid || typeof plasmid !== 'object' || typeof plasmid.strand !== 'string') throw new Error('Malformed plasmid');
   if (sha256(plasmid.strand) !== plasmid.strandSha) throw new Error('Plasmid strand hash mismatch');
   if (verify) {
-    if (!plasmid.sig || !plasmid.signer) throw new Error('Plasmid missing required signature or signer');
+    if (typeof plasmid.sig !== 'string' || !plasmid.sig || typeof plasmid.signer !== 'string' || !plasmid.signer) throw new Error('Plasmid missing required signature or signer');
     if (!verify(plasmid.signer, plasmid.strandSha, plasmid.sig)) throw new Error('Plasmid signature invalid');
   }
   const text = decodeDna(plasmid.strand).toString('utf8');

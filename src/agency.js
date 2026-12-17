@@ -19,6 +19,7 @@ import { Forge } from './agents/forge.js';
 import { MissionEngine } from './orchestrator/missions.js';
 import { LogicChain } from './orchestrator/logic-chain.js';
 import { Consensus } from './orchestrator/consensus.js';
+import { ClaimAuditor } from './orchestrator/auditor.js';
 import { WorkflowEngine, SEED_WORKFLOWS } from './workflows/engine.js';
 import { Dreamer } from './dream/dreamer.js';
 import { Bench } from './telemetry/bench.js';
@@ -26,6 +27,7 @@ import { Evolution } from './evolve/evolution.js';
 import { Examiner } from './evolve/examiner.js';
 import { Crystallizer, relevance } from './evolve/crystallizer.js';
 import { Mesh } from './protocols/mesh.js';
+import { ImmuneSystem } from './protocols/immune.js';
 import { McpClient } from './protocols/mcp.js';
 import { Continuity } from './continuity/continuity.js';
 import { newId, nowIso, errorMessage, truncate, sha256 } from './core/util.js';
@@ -62,11 +64,12 @@ export class Agency {
     this.approvals = new Approvals({ store: this.store, keyring: this.keyring, ledger: this.ledger, bus: this.bus });
     this.tools = new ToolRegistry({ cfg: this.cfg, approvals: this.approvals, ledger: this.ledger, tracer: this.tracer, bus: this.bus });
     this.agents = new AgentRegistry({ store: this.store, keyring: this.keyring, ledger: this.ledger, bus: this.bus });
-    this.runtime = new AgentRuntime({ cfg: this.cfg, router: this.router, tools: this.tools, memory: this.memory, approvals: this.approvals, ledger: this.ledger, bus: this.bus, agents: this.agents });
+    this.auditor = new ClaimAuditor({ router: this.router, sandbox: runSandboxedJs, ledger: this.ledger, bus: this.bus, cfg: this.cfg });
+    this.runtime = new AgentRuntime({ cfg: this.cfg, router: this.router, tools: this.tools, memory: this.memory, approvals: this.approvals, ledger: this.ledger, bus: this.bus, agents: this.agents, auditor: this.auditor });
     this.forge = new Forge({ router: this.router, agents: this.agents, tools: this.tools });
-    this.logicChain = new LogicChain({ router: this.router, ledger: this.ledger, bus: this.bus });
+    this.logicChain = new LogicChain({ router: this.router, ledger: this.ledger, bus: this.bus, auditor: this.auditor });
     this.consensus = new Consensus({ runtime: this.runtime, router: this.router, agents: this.agents, bus: this.bus });
-    this.missions = new MissionEngine({ cfg: this.cfg, store: this.store, router: this.router, runtime: this.runtime, agents: this.agents, memory: this.memory, ledger: this.ledger, bus: this.bus, tracer: this.tracer, logicChain: this.logicChain, consensus: this.consensus });
+    this.missions = new MissionEngine({ cfg: this.cfg, store: this.store, router: this.router, runtime: this.runtime, agents: this.agents, memory: this.memory, ledger: this.ledger, bus: this.bus, tracer: this.tracer, logicChain: this.logicChain, consensus: this.consensus, auditor: this.auditor });
     this.workflows = new WorkflowEngine({ store: this.store, router: this.router, runtime: this.runtime, tools: this.tools, memory: this.memory, missions: this.missions, approvals: this.approvals, ledger: this.ledger, bus: this.bus, tracer: this.tracer });
     this.dreamer = new Dreamer({ cfg: this.cfg, store: this.store, router: this.router, memory: this.memory, keyring: this.keyring, ledger: this.ledger, bus: this.bus });
     this.bench = new Bench({ store: this.store, runtime: this.runtime, agents: this.agents, router: this.router, bus: this.bus });
@@ -95,6 +98,12 @@ export class Agency {
       });
     });
     this.mesh = new Mesh({ cfg: this.cfg, store: this.store, keyring: this.keyring, ledger: this.ledger, bus: this.bus, memory: this.memory, runtime: this.runtime, agents: this.agents, crystallizer: this.crystallizer });
+    this.immune = new ImmuneSystem({
+      store: this.store, mesh: this.mesh, crystallizer: this.crystallizer, router: this.router,
+      ledger: this.ledger, bus: this.bus, cfg: this.cfg, membrane: this.membrane, sandbox: runSandboxedJs,
+      verifyOutput: (task) => programVoice(task, { router: this.router, sandbox: runSandboxedJs }),
+    });
+    this.mesh.immune = this.immune;
     this.continuity = new Continuity(this);
     this.mcpClients = [];
     this.timers = [];
@@ -270,8 +279,16 @@ export class Agency {
    */
   async programAnswer(task) {
     if (this.cfg.skills?.programVoice === false) return null;
-    const r = await programVoice(task, { router: this.router, sandbox: runSandboxedJs });
-    this.ledger.append('judge.program', { taskSha256: sha256(String(task)), verdict: r.verdict, answer: r.answer, votes: r.votes.map((v) => ({ role: v.role, model: v.model || null, answer: v.answer ?? null, error: v.error || null })) }, 'agency');
+    const taskSha256 = sha256(String(task));
+    const r = await programVoice(task, { router: this.router, sandbox: runSandboxedJs, ledger: this.ledger, taskSha256 });
+    this.ledger.append('judge.program', {
+      taskSha256,
+      verdict: r.verdict,
+      answer: r.answer,
+      family: r.family || null,
+      votes: r.votes.map((v) => ({ role: v.role, model: v.model || null, answer: v.answer ?? null, vetoed: Boolean(v.vetoed), vetoReason: v.vetoReason || null, error: v.error || null })),
+      vetoes: r.vetoes || [],
+    }, 'agency');
     return r.answer == null ? null : `FINAL ${r.answer}`;
   }
 
